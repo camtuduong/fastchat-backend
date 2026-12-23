@@ -14,6 +14,7 @@ export const createSocketServer = (server, corsOptions) => {
 
   io.on("connection", async (socket) => {
     const user = socket.user;
+    socket.join(`user:${user._id}`);
     console.log(`User ${user.username} online with Socket ID: ${socket.id}`);
 
     user.status = "online";
