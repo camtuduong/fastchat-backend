@@ -5,7 +5,7 @@ export const updateNotificationAfterAddActivity = (notification) => {
 };
 
 export const emitNotification = (io, userId, activity, notification) => {
-  io.to(userId.toString()).emit("activity-logs", {
+  io.to(`user:${userId}`).emit("activity-logs", {
     activity,
     unReadCount: notification.unReadCount,
   });
