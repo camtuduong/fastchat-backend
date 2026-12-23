@@ -11,7 +11,41 @@ export const getMe = async (req, res) => {
   }
 };
 
-export const updateProfile = async (_req, _res) => {};
+export const updateProfile = async (req, res) => {
+  try {
+    const { displayName, bio } = req.body ?? {};
+    const user = req.user;
+
+    if (displayName !== undefined) {
+      const name = typeof displayName === "string" ? displayName.trim() : "";
+      if (!name || name.length > 100) {
+        return res.status(400).json({
+          message: "Display name must be between 1 and 100 characters",
+        });
+      }
+      user.displayName = name;
+    }
+
+    if (bio !== undefined) {
+      if (typeof bio !== "string" || bio.length > 500) {
+        return res.status(400).json({
+          message: "Bio must be a string of at most 500 characters",
+        });
+      }
+      user.bio = bio;
+    }
+
+    if (user.isModified()) {
+      await user.save();
+    }
+    const profile = user.toObject();
+    delete profile.hashPassword;
+    return res.status(200).json({ user: profile });
+  } catch (error) {
+    console.error(error);
+    return res.status(500).json({ message: "Internal server error" });
+  }
+};
 
 export const uploadAvatar = async (req, res) => {
   try {
