@@ -147,10 +147,12 @@ export const sendMessage = async (req, res) => {
 
     //nếu có người được mention trong message thì tạo activity cho họ
     if (mentionedUserIds?.length > 0) {
-      mentionedUserIds.forEach(async (mentionUserId) => {
+      for (const mentionUserId of mentionedUserIds) {
         const notification = await Notification.findOne({
           ownerId: mentionUserId,
         });
+
+        if (!notification) continue;
 
         await ActivityLog.create({
           notificationId: notification._id,
@@ -166,8 +168,8 @@ export const sendMessage = async (req, res) => {
 
         await notification.save();
 
-        emitNotification(io, senderId, message, notification);
-      });
+        emitNotification(io, notification.ownerId, message, notification);
+      }
     }
 
     res.status(201).json({ message: "Message sent successfully" });

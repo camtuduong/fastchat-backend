@@ -6,8 +6,12 @@ import { senderPipeline } from "#utils/buildMessagePipeline.js";
 export const getAllActivityLogs = async (req, res) => {
   try {
     const notificationId = req.params.notificationId;
+    if (!mongoose.isObjectIdOrHexString(notificationId)) {
+      return res.status(400).json({ message: "Invalid notificationId" });
+    }
 
     const filter = {
+      ownerId: req.user._id,
       notificationId: new mongoose.Types.ObjectId(notificationId),
     };
 
