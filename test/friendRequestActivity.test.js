@@ -19,12 +19,14 @@ const recipient = "000000000000000000000002";
 const requestId = "000000000000000000000003";
 const notificationId = "000000000000000000000004";
 
-for (const [action, actor, markRead] of [
+for (const [action, actor, markRead, cancelDuringSend] of [
   [acceptFriendRequest, recipient, false],
   [declineFriendRequest, recipient, true],
   [cancelFriendRequest, sender, false],
+  [cancelFriendRequest, sender, false, true],
 ]) {
-  test(`friend request activity lifecycle with ${action.name}`, async (t) => {
+  const scenario = cancelDuringSend ? "cancel during send" : action.name;
+  test(`friend request activity lifecycle with ${scenario}`, async (t) => {
     const request = { _id: requestId, fromUserId: sender, toUserId: recipient };
     const mention = {
       type: "mention",
@@ -34,6 +36,9 @@ for (const [action, actor, markRead] of [
     let logs = [mention];
     const events = [];
     let notification;
+    let pendingRequest;
+    const notificationLookup = Promise.withResolvers();
+    const resumeSend = Promise.withResolvers();
 
     t.mock.method(User, "findById", () => ({
       select: () => ({ _id: sender }),
@@ -41,10 +46,17 @@ for (const [action, actor, markRead] of [
     t.mock.method(Friend, "findOne", () => null);
     t.mock.method(Friend, "create", () => ({}));
     t.mock.method(FriendRequest, "findOne", () => null);
-    t.mock.method(FriendRequest, "create", () => request);
-    t.mock.method(FriendRequest, "findById", () => request);
+    t.mock.method(FriendRequest, "create", () => {
+      pendingRequest = request;
+      return request;
+    });
+    t.mock.method(FriendRequest, "findById", () => pendingRequest);
+    t.mock.method(FriendRequest, "exists", () => pendingRequest);
     t.mock.method(FriendRequest, "findByIdAndDelete", () => request);
-    t.mock.method(FriendRequest, "deleteOne", () => ({ deletedCount: 1 }));
+    t.mock.method(FriendRequest, "deleteOne", () => {
+      pendingRequest = null;
+      return { deletedCount: 1 };
+    });
     t.mock.method(ActivityLog, "create", (fields) => {
       const activity = new ActivityLog(fields);
       logs.push(activity);
@@ -68,9 +80,13 @@ for (const [action, actor, markRead] of [
     t.mock.method(
       Notification,
       "findOneAndUpdate",
-      (filter, update, options) => {
+      async (filter, update, options) => {
         assert.deepEqual(filter, { ownerId: recipient });
         assert.equal(options.upsert, true);
+        if (cancelDuringSend && !update.$set) {
+          notificationLookup.resolve();
+          await resumeSend.promise;
+        }
         notification ??= { _id: notificationId, ...update.$setOnInsert };
         Object.assign(notification, update.$set);
         return notification;
@@ -107,6 +123,25 @@ for (const [action, actor, markRead] of [
       );
       return res;
     };
+
+    if (cancelDuringSend) {
+      const send = invoke(sendFriendRequest, sender);
+      await notificationLookup.promise;
+      try {
+        assert.equal((await invoke(cancelFriendRequest, sender)).code, 200);
+      } finally {
+        resumeSend.resolve();
+        assert.equal((await send).code, 201);
+      }
+      assert.equal(pendingRequest, null);
+      assert.deepEqual(logs, [mention]);
+      assert.equal(notification.unReadCount, 1);
+      assert.ok(events.length > 0);
+      for (const { payload } of events) {
+        assert.deepEqual(payload, { activity: null, unReadCount: 1 });
+      }
+      return;
+    }
 
     assert.equal((await invoke(sendFriendRequest, sender)).code, 201);
     assert.equal(logs.length, 2);

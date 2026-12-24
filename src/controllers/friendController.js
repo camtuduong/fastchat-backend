@@ -28,6 +28,10 @@ const createFriendRequestActivity = async (req, request) => {
       idToLink: requestId,
     });
     const updatedNotification = await syncUnreadCount(ownerId);
+    if (!(await FriendRequest.exists({ _id }))) {
+      await removeFriendRequestActivity(req, request);
+      return;
+    }
     emitNotification(
       req.app.get("io"),
       ownerId,
