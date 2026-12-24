@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import console from "node:console";
 import { test } from "node:test";
 
 import { readActivity } from "#controllers/activityLogController.js";
@@ -8,6 +9,45 @@ import ActivityLog from "#models/ActivityLog.js";
 import Conversation from "#models/Conversation.js";
 import Message from "#models/Message.js";
 import Notification from "#models/Notification.js";
+import { syncUnreadCount } from "#utils/activityHelper.js";
+
+test("syncUnreadCount warns and returns the tenth write when counts keep changing", async (t) => {
+  const ownerId = "000000000000000000000001";
+  const writes = [];
+  let count = 0;
+  const countDocuments = t.mock.method(
+    ActivityLog,
+    "countDocuments",
+    async () => count++,
+  );
+  t.mock.method(Notification, "findOneAndUpdate", async (filter, update) => {
+    const notification = { ownerId: filter.ownerId, ...update.$set };
+    writes.push(notification);
+    return notification;
+  });
+  const warn = t.mock.method(console, "warn", () => {});
+
+  const notification = await syncUnreadCount(ownerId);
+
+  assert.equal(writes.length, 10);
+  assert.equal(countDocuments.mock.callCount(), 11);
+  assert.strictEqual(notification, writes[9]);
+  assert.equal(notification.unReadCount, 9);
+  assert.equal(warn.mock.callCount(), 1);
+});
+
+test("syncUnreadCount propagates a notification write error", async (t) => {
+  const error = new Error("MongoDB write failed");
+  t.mock.method(ActivityLog, "countDocuments", async () => 1);
+  t.mock.method(Notification, "findOneAndUpdate", async () => {
+    throw error;
+  });
+
+  await assert.rejects(
+    syncUnreadCount("000000000000000000000001"),
+    (actual) => actual === error,
+  );
+});
 
 const invoke = async (controller, ownerId, params = {}, request = {}) => {
   const response = {
