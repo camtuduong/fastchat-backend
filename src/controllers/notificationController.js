@@ -1,9 +1,9 @@
-import Notification from "#models/Notification.js";
+import { getOrCreateNotification } from "#utils/activityHelper.js";
 
 export const getNotifications = async (req, res) => {
   try {
-    const ownerId = req.user.id;
-    const notifications = await Notification.findOne({ ownerId });
+    const ownerId = req.user._id;
+    const notifications = await getOrCreateNotification(ownerId);
 
     res.status(200).json(notifications);
   } catch (error) {

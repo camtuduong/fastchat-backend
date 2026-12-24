@@ -28,3 +28,15 @@ jobs:
 
       - name: Lint
         run: npm run lint
+
+      - name: Start MongoDB
+        run: docker compose -f compose.test.yml up -d --wait --wait-timeout 90
+
+      - name: Run integration tests
+        env:
+          MONGODB_URI_TEST: mongodb://127.0.0.1:27018/fastchat_test
+        run: npm run test:integration
+
+      - name: Remove test MongoDB
+        if: always()
+        run: docker compose -f compose.test.yml down --volumes
