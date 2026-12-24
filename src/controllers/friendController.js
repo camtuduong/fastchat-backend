@@ -27,11 +27,20 @@ const createFriendRequestActivity = async (req, request) => {
       sender: { userId: fromUserId },
       idToLink: requestId,
     });
-    const updatedNotification = await syncUnreadCount(ownerId);
+    const updatedNotification = await syncUnreadCount(ownerId).catch(
+      (error) => {
+        console.error(
+          "Failed to sync friend request activity unread count",
+          error,
+        );
+      },
+    );
     if (!(await FriendRequest.exists({ _id }))) {
       await removeFriendRequestActivity(req, request);
       return;
     }
+    if (!updatedNotification) return;
+
     emitNotification(
       req.app.get("io"),
       ownerId,

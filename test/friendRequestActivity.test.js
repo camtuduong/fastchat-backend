@@ -19,14 +19,16 @@ const recipient = "000000000000000000000002";
 const requestId = "000000000000000000000003";
 const notificationId = "000000000000000000000004";
 
-for (const [action, actor, markRead, cancelDuringSend] of [
+for (const [action, actor, markRead, cancelDuringSend, failSync] of [
   [acceptFriendRequest, recipient, false],
   [declineFriendRequest, recipient, true],
   [cancelFriendRequest, sender, false],
   [cancelFriendRequest, sender, false, true],
+  [cancelFriendRequest, sender, false, true, true],
 ]) {
   const scenario = cancelDuringSend ? "cancel during send" : action.name;
-  test(`friend request activity lifecycle with ${scenario}`, async (t) => {
+  const syncFailure = failSync ? " with unread count failure" : "";
+  test(`friend request activity lifecycle with ${scenario}${syncFailure}`, async (t) => {
     const request = { _id: requestId, fromUserId: sender, toUserId: recipient };
     const mention = {
       type: "mention",
@@ -39,6 +41,8 @@ for (const [action, actor, markRead, cancelDuringSend] of [
     let pendingRequest;
     const notificationLookup = Promise.withResolvers();
     const resumeSend = Promise.withResolvers();
+    const syncError = new Error("Unread count query failed");
+    const logError = t.mock.method(globalThis.console, "error", () => {});
 
     t.mock.method(User, "findById", () => ({
       select: () => ({ _id: sender }),
@@ -75,6 +79,7 @@ for (const [action, actor, markRead, cancelDuringSend] of [
     });
     t.mock.method(ActivityLog, "countDocuments", (filter) => {
       assert.deepEqual(filter, { ownerId: recipient, isRead: { $ne: true } });
+      if (failSync && logs.length === 2) throw syncError;
       return logs.filter((log) => !log.isRead).length;
     });
     t.mock.method(
@@ -134,6 +139,13 @@ for (const [action, actor, markRead, cancelDuringSend] of [
         assert.equal((await send).code, 201);
       }
       assert.equal(pendingRequest, null);
+      if (failSync) {
+        assert.equal(logError.mock.callCount(), 1);
+        assert.equal(logError.mock.calls[0].arguments[1], syncError);
+      }
+      assert.deepEqual((await invoke(getAllActivityLogs, recipient)).body, [
+        mention,
+      ]);
       assert.deepEqual(logs, [mention]);
       assert.equal(notification.unReadCount, 1);
       assert.ok(events.length > 0);
