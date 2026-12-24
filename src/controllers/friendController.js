@@ -1,3 +1,5 @@
+import mongoose from "mongoose";
+
 import Friend from "#models/Friend.js";
 import FriendRequest from "#models/FriendRequest.js";
 import User from "#models/User.js";
@@ -137,6 +139,41 @@ export const declineFriendRequest = async (req, res) => {
   }
 };
 
+export const cancelFriendRequest = async (req, res) => {
+  try {
+    const { requestId } = req.params;
+    const fromUserId = req.user._id;
+
+    if (!mongoose.isObjectIdOrHexString(requestId)) {
+      return res.status(400).json({ message: "Invalid friend request ID" });
+    }
+
+    const request = await FriendRequest.findById(requestId);
+    if (!request) {
+      return res.status(404).json({ message: "Friend request not found" });
+    }
+
+    if (request.fromUserId.toString() !== fromUserId.toString()) {
+      return res
+        .status(403)
+        .json({ message: "You are not authorized to cancel this request" });
+    }
+
+    const { deletedCount } = await FriendRequest.deleteOne({
+      _id: requestId,
+      fromUserId,
+    });
+    if (!deletedCount) {
+      return res.status(404).json({ message: "Friend request not found" });
+    }
+
+    return res.status(200).json({ message: "Friend request canceled" });
+  } catch (error) {
+    console.error(error);
+    return res.status(500).json({ message: "Internal server error" });
+  }
+};
+
 /*
   ===========Lấy danh sách bạn bè===========
   - kiểm tra xem có query displayName không, nếu có thì lọc danh sách bạn bè theo tên hiển thị
@@ -235,40 +272,26 @@ export const listSuggestedUsers = async (req, res) => {
       .select("_id displayName avatarUrl email")
       .lean();
 
-    listSuggestedUsers.map((userSuggest) => {
-      if (
-        listRequest
-          .map(
-            (request) =>
-              request.fromUserId.toString() === userSuggest._id.toString(),
-          )
-          .includes(true)
-      ) {
-        userSuggest.friendship_status = "received";
-      } else if (
-        listRequest
-          .map(
-            (request) =>
-              request.toUserId.toString() === userSuggest._id.toString(),
-          )
-          .includes(true)
-      ) {
-        userSuggest.friendship_status = "sent";
-      } else {
-        userSuggest.friendship_status = "none";
-      }
-
-      return userSuggest;
-    });
-
     const listUser = [
-      ...listSuggestedUsers.map((user) => ({
-        _id: user._id,
-        displayName: user.displayName,
-        avatarUrl: user.avatarUrl,
-        email: user.email,
-        friendship_status: user.friendship_status,
-      })),
+      ...listSuggestedUsers.map((user) => {
+        const userId = user._id.toString();
+        const received = listRequest.find(
+          (request) => request.fromUserId.toString() === userId,
+        );
+        const sent = listRequest.find(
+          (request) => request.toUserId.toString() === userId,
+        );
+        const request = received ?? sent;
+
+        return {
+          _id: user._id,
+          displayName: user.displayName,
+          avatarUrl: user.avatarUrl,
+          email: user.email,
+          friendship_status: received ? "received" : sent ? "sent" : "none",
+          ...(request && { requestId: request._id.toString() }),
+        };
+      }),
       ...friendships.flatMap((friendship) => {
         const otherUser =
           friendship.userA._id.toString() === req.user._id.toString()
