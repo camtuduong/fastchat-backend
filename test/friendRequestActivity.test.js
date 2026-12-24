@@ -1,0 +1,145 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+
+import { getAllActivityLogs } from "#controllers/activityLogController.js";
+import {
+  acceptFriendRequest,
+  cancelFriendRequest,
+  declineFriendRequest,
+  sendFriendRequest,
+} from "#controllers/friendController.js";
+import ActivityLog from "#models/ActivityLog.js";
+import Friend from "#models/Friend.js";
+import FriendRequest from "#models/FriendRequest.js";
+import Notification from "#models/Notification.js";
+import User from "#models/User.js";
+
+const sender = "000000000000000000000001";
+const recipient = "000000000000000000000002";
+const requestId = "000000000000000000000003";
+const notificationId = "000000000000000000000004";
+
+for (const [action, actor, markRead] of [
+  [acceptFriendRequest, recipient, false],
+  [declineFriendRequest, recipient, true],
+  [cancelFriendRequest, sender, false],
+]) {
+  test(`friend request activity lifecycle with ${action.name}`, async (t) => {
+    const request = { _id: requestId, fromUserId: sender, toUserId: recipient };
+    const mention = {
+      type: "mention",
+      idToLink: requestId,
+      ownerId: recipient,
+    };
+    let logs = [mention];
+    const events = [];
+    let notification;
+
+    t.mock.method(User, "findById", () => ({
+      select: () => ({ _id: sender }),
+    }));
+    t.mock.method(Friend, "findOne", () => null);
+    t.mock.method(Friend, "create", () => ({}));
+    t.mock.method(FriendRequest, "findOne", () => null);
+    t.mock.method(FriendRequest, "create", () => request);
+    t.mock.method(FriendRequest, "findById", () => request);
+    t.mock.method(FriendRequest, "findByIdAndDelete", () => request);
+    t.mock.method(FriendRequest, "deleteOne", () => ({ deletedCount: 1 }));
+    t.mock.method(ActivityLog, "create", (fields) => {
+      const activity = new ActivityLog(fields);
+      logs.push(activity);
+      return activity;
+    });
+    t.mock.method(ActivityLog, "aggregate", () =>
+      logs.map((log) => log.toObject?.() ?? log),
+    );
+    t.mock.method(ActivityLog, "deleteMany", (filter) => {
+      assert.deepEqual(filter, {
+        ownerId: recipient,
+        type: "received_friend_request",
+        idToLink: requestId,
+      });
+      logs = logs.filter((log) => log.type !== filter.type);
+    });
+    t.mock.method(ActivityLog, "countDocuments", (filter) => {
+      assert.deepEqual(filter, { ownerId: recipient, isRead: { $ne: true } });
+      return logs.filter((log) => !log.isRead).length;
+    });
+    t.mock.method(
+      Notification,
+      "findOneAndUpdate",
+      (filter, update, options) => {
+        assert.deepEqual(filter, { ownerId: recipient });
+        assert.equal(options.upsert, true);
+        notification ??= { _id: notificationId, ...update.$setOnInsert };
+        Object.assign(notification, update.$set);
+        return notification;
+      },
+    );
+
+    const invoke = async (controller, userId) => {
+      const res = {
+        status(code) {
+          this.code = code;
+          return this;
+        },
+        json(body) {
+          this.body = body;
+        },
+      };
+      await controller(
+        {
+          user: { _id: userId },
+          params: { requestId, notificationId },
+          body: { toUserId: recipient },
+          app: {
+            get(key) {
+              assert.equal(key, "io");
+              return {
+                to: (room) => ({
+                  emit: (name, payload) => events.push({ room, name, payload }),
+                }),
+              };
+            },
+          },
+        },
+        res,
+      );
+      return res;
+    };
+
+    assert.equal((await invoke(sendFriendRequest, sender)).code, 201);
+    assert.equal(logs.length, 2);
+    assert.equal(String(logs[1].notificationId), notificationId);
+    const [{ room, name, payload }] = events;
+    assert.equal(room, `user:${recipient}`);
+    assert.equal(name, "activity-logs");
+    assert.equal(payload.unReadCount, 2);
+    assert.equal(payload.activity.requestId, requestId);
+    assert.equal(payload.activity.idToLink, requestId);
+    assert.equal(payload.activity.type, "received_friend_request");
+    assert.equal(String(payload.activity.sender.userId), sender);
+    assert.equal(payload.activity.isRead, false);
+    assert.ok(payload.activity._id);
+    assert.ok(payload.activity.createdAt instanceof Date);
+
+    const list = await invoke(getAllActivityLogs, recipient);
+    assert.equal(list.code, 200);
+    assert.deepEqual(list.body[0], mention);
+    assert.equal(list.body[1].requestId, requestId);
+    assert.equal(list.body[1].idToLink, requestId);
+
+    if (markRead) {
+      logs[1].isRead = true;
+      notification.unReadCount = 1;
+    }
+    assert.equal((await invoke(action, actor)).code, 200);
+    assert.deepEqual(logs, [mention]);
+    assert.equal(notification.unReadCount, 1);
+    assert.deepEqual(events[1], {
+      room: `user:${recipient}`,
+      name: "activity-logs",
+      payload: { activity: null, unReadCount: 1 },
+    });
+  });
+}

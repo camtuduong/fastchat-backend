@@ -23,7 +23,16 @@ export const getAllActivityLogs = async (req, res) => {
       ...senderPipeline,
     ]);
 
-    res.status(200).json(activityLogs);
+    res
+      .status(200)
+      .json(
+        activityLogs.map((activity) =>
+          activity.type === "received_friend_request" &&
+          typeof activity.idToLink === "string"
+            ? { ...activity, requestId: activity.idToLink }
+            : activity,
+        ),
+      );
   } catch (error) {
     res.status(500).json({ message: error.message });
   }

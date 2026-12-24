@@ -107,7 +107,59 @@
         }
       }
     },
-    "/api/activities/{activityId}": {
+    "/api/activities/{id}": {
+      "get": {
+        "summary": "List activities for a notification",
+        "tags": [
+          "Activity"
+        ],
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "Notification ID",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Activities owned by the authenticated user",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "idToLink": {
+                        "type": "string"
+                      },
+                      "requestId": {
+                        "type": "string",
+                        "description": "Present for received_friend_request activities and equal to idToLink."
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid notification ID"
+          },
+          "401": {
+            "description": "Unauthorized"
+          }
+        }
+      },
       "delete": {
         "summary": "Delete an activity",
         "tags": ["Activity"],
@@ -118,7 +170,8 @@
         ],
         "parameters": [
           {
-            "name": "activityId",
+            "name": "id",
+            "description": "Activity ID",
             "in": "path",
             "required": true,
             "schema": {
@@ -294,6 +347,7 @@
     "/friends/add": {
       "post": {
         "summary": "Send Friend RQ",
+        "description": "Creates a received_friend_request activity for the recipient. The activity-logs event to user:<recipientId> contains the activity (including requestId) and the updated unReadCount. Notification errors are logged independently of the friend request response.",
         "responses": {},
         "tags": ["Friend"],
         "requestBody": {
@@ -322,6 +376,7 @@
     "/friends/{requestId}/accept": {
       "post": {
         "summary": "Accept RQ",
+        "description": "Removes the matching activity from the recipient’s log and emits activity-logs to user:<recipientId> with activity set to null and the updated unReadCount. Notification errors are logged independently of the friend request response.",
         "responses": {},
         "tags": ["Friend"],
         "security": [
@@ -359,6 +414,7 @@
     "/friends/{requestId}/decline": {
       "post": {
         "summary": "Decline RQ",
+        "description": "Removes the matching activity from the recipient’s log and emits activity-logs to user:<recipientId> with activity set to null and the updated unReadCount. Notification errors are logged independently of the friend request response.",
         "responses": {},
         "tags": ["Friend"]
       },
@@ -383,6 +439,7 @@
     "/friends/requests/{requestId}": {
       "delete": {
         "summary": "Cancel a sent friend request",
+        "description": "Removes the matching activity from the recipient’s log and emits activity-logs to user:<recipientId> with activity set to null and the updated unReadCount. Notification errors are logged independently of the friend request response.",
         "tags": [
           "Friend"
         ],
