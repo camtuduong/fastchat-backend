@@ -26,7 +26,7 @@ const userSchema = new mongoose.Schema(
     avatarUrl: { type: String, trim: true },
     avatarId: { type: String, trim: true },
     bio: { type: String, maxlength: 500 },
-    googleId: { type: String, trim: true, unique: true, default: null },
+    googleId: { type: String, trim: true, default: null },
     status: {
       type: String,
       enum: ["online", "offline", "away", "busy"],
@@ -36,6 +36,14 @@ const userSchema = new mongoose.Schema(
   },
   {
     timestamps: true,
+  },
+);
+
+userSchema.index(
+  { googleId: 1 },
+  {
+    unique: true,
+    partialFilterExpression: { googleId: { $type: "string" } },
   },
 );
 
