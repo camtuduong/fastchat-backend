@@ -201,6 +201,54 @@
         "requestBody": {},
         "tags": ["Message"]
       }
+    },
+    "/conversations/{conversationId}/messages/unpin": {
+      "patch": {
+        "summary": "Unpin Message in Conversation",
+        "tags": ["Conversation"],
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "conversationId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": ["messageId"],
+                "properties": {
+                  "messageId": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Message unpinned"
+          },
+          "400": {
+            "description": "messageId is required"
+          },
+          "404": {
+            "description": "Conversation member or pinned message not found"
+          }
+        }
+      }
     }
   },
   "components": {
