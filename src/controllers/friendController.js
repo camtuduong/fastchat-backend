@@ -1,8 +1,11 @@
+import { setTimeout } from "node:timers/promises";
+
 import mongoose from "mongoose";
 
 import ActivityLog from "#models/ActivityLog.js";
 import Friend from "#models/Friend.js";
 import FriendRequest from "#models/FriendRequest.js";
+import FriendRequestPairLock from "#models/FriendRequestPairLock.js";
 import User from "#models/User.js";
 import {
   emitNotification,
@@ -13,6 +16,32 @@ import { getFriend } from "#utils/friendHelper.js";
 import { escapeRegex } from "#utils/normalizeText.js";
 
 const friendRequestActivityType = "received_friend_request";
+
+const lockFriendRequestPair = async (firstId, secondId) => {
+  const _id = [firstId, secondId]
+    .map((id) => id.toString().toLowerCase())
+    .sort()
+    .join(":");
+  const deadline = Date.now() + 5000;
+  const { collection } = FriendRequestPairLock;
+
+  // MongoDB's unique _id serializes operations across backend processes.
+  while (true) {
+    try {
+      await collection.insertOne({ _id });
+      return async () => {
+        try {
+          await collection.deleteOne({ _id });
+        } catch (error) {
+          console.error("Failed to release friend request pair lock", error);
+        }
+      };
+    } catch (error) {
+      if (error.code !== 11000 || Date.now() >= deadline) throw error;
+      await setTimeout(25);
+    }
+  }
+};
 
 const createFriendRequestActivity = async (req, request) => {
   const { _id, fromUserId, toUserId: ownerId } = request;
@@ -94,37 +123,42 @@ export const sendFriendRequest = async (req, res) => {
       [userA, userB] = [userB, userA];
     }
 
-    //kiểm tra đã là bạn bè chưa
-    const [alreadyFriends, existingRequest] = await Promise.all([
-      Friend.findOne({ userA, userB }),
-      FriendRequest.findOne({
-        $or: [
-          { fromUserId: fromUserId, toUserId: toUserId },
-          { fromUserId: toUserId, toUserId: fromUserId },
-        ],
-      }),
-    ]);
+    const unlock = await lockFriendRequestPair(userA, userB);
+    try {
+      //kiểm tra đã là bạn bè chưa
+      const [alreadyFriends, existingRequest] = await Promise.all([
+        Friend.findOne({ userA, userB }),
+        FriendRequest.findOne({
+          $or: [
+            { fromUserId: fromUserId, toUserId: toUserId },
+            { fromUserId: toUserId, toUserId: fromUserId },
+          ],
+        }),
+      ]);
 
-    if (alreadyFriends) {
-      return res.status(400).json({ message: "You are already friends" });
-    }
+      if (alreadyFriends) {
+        return res.status(400).json({ message: "You are already friends" });
+      }
 
-    if (existingRequest) {
+      if (existingRequest) {
+        return res
+          .status(400)
+          .json({ message: "A friend request already exists between you two" });
+      }
+
+      //tạo yêu cầu kết bạn
+      const request = await FriendRequest.create({
+        fromUserId: fromUserId,
+        toUserId: toUserId,
+        message,
+      });
+      await createFriendRequestActivity(req, request);
       return res
-        .status(400)
-        .json({ message: "A friend request already exists between you two" });
+        .status(201)
+        .json({ message: "Friend request sent successfully", request });
+    } finally {
+      await unlock();
     }
-
-    //tạo yêu cầu kết bạn
-    const request = await FriendRequest.create({
-      fromUserId: fromUserId,
-      toUserId: toUserId,
-      message,
-    });
-    await createFriendRequestActivity(req, request);
-    return res
-      .status(201)
-      .json({ message: "Friend request sent successfully", request });
   } catch (error) {
     console.error(error);
     return res.status(500).json({ message: "Internal server error" });
@@ -149,26 +183,35 @@ export const acceptFriendRequest = async (req, res) => {
         .json({ message: "You are not authorized to accept this request" });
     }
 
-    const deletedRequest = await FriendRequest.findOneAndDelete(
-      { _id: requestId, toUserId: userId },
-      { lean: true },
+    const unlock = await lockFriendRequestPair(
+      request.fromUserId,
+      request.toUserId,
     );
-    if (!deletedRequest) {
-      return res.status(404).json({ message: "Friend request not found" });
-    }
-
+    let deletedRequest;
     try {
-      await Friend.create({
-        userA: deletedRequest.fromUserId,
-        userB: deletedRequest.toUserId,
-      });
-    } catch (error) {
-      try {
-        await FriendRequest.collection.insertOne(deletedRequest);
-      } catch (restoreError) {
-        console.error("Failed to restore friend request", restoreError);
+      deletedRequest = await FriendRequest.findOneAndDelete(
+        { _id: requestId, toUserId: userId },
+        { lean: true },
+      );
+      if (!deletedRequest) {
+        return res.status(404).json({ message: "Friend request not found" });
       }
-      throw error;
+
+      try {
+        await Friend.create({
+          userA: deletedRequest.fromUserId,
+          userB: deletedRequest.toUserId,
+        });
+      } catch (error) {
+        try {
+          await FriendRequest.collection.insertOne(deletedRequest);
+        } catch (restoreError) {
+          console.error("Failed to restore friend request", restoreError);
+        }
+        throw error;
+      }
+    } finally {
+      await unlock();
     }
 
     await removeFriendRequestActivity(req, deletedRequest);

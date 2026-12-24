@@ -11,6 +11,7 @@ import {
 import ActivityLog from "#models/ActivityLog.js";
 import Friend from "#models/Friend.js";
 import FriendRequest from "#models/FriendRequest.js";
+import FriendRequestPairLock from "#models/FriendRequestPairLock.js";
 import Notification from "#models/Notification.js";
 import User from "#models/User.js";
 
@@ -44,6 +45,8 @@ for (const [action, actor, markRead, cancelDuringSend, failSync] of [
     const syncError = new Error("Unread count query failed");
     const logError = t.mock.method(globalThis.console, "error", () => {});
 
+    t.mock.method(FriendRequestPairLock.collection, "insertOne", () => {});
+    t.mock.method(FriendRequestPairLock.collection, "deleteOne", () => {});
     t.mock.method(User, "findById", () => ({
       select: () => ({ _id: sender }),
     }));
@@ -196,7 +199,7 @@ for (const [action, actor, markRead, cancelDuringSend, failSync] of [
   });
 }
 
-test("accept restores the deleted request when creating the friendship fails", async (t) => {
+test("send cannot replace a request while a failed accept restores it", async (t) => {
   const request = {
     _id: requestId,
     fromUserId: sender,
@@ -207,36 +210,88 @@ test("accept restores the deleted request when creating the friendship fails", a
     __v: 0,
   };
   const failure = new Error("Friend creation failed");
-  t.mock.method(FriendRequest, "findById", () => request);
-  t.mock.method(FriendRequest, "findOneAndDelete", () => request);
-  t.mock.method(Friend, "create", () => {
+  let pendingRequest = request;
+  const lockedPairs = new Set();
+  const creatingFriend = Promise.withResolvers();
+  const resumeAccept = Promise.withResolvers();
+  const sendContended = Promise.withResolvers();
+
+  t.mock.method(FriendRequestPairLock.collection, "insertOne", ({ _id }) => {
+    if (lockedPairs.has(_id)) {
+      sendContended.resolve();
+      throw Object.assign(new Error("Pair already locked"), { code: 11000 });
+    }
+    lockedPairs.add(_id);
+  });
+  t.mock.method(FriendRequestPairLock.collection, "deleteOne", ({ _id }) => {
+    assert.equal(lockedPairs.delete(_id), true);
+  });
+  t.mock.method(User, "findById", () => ({ _id: recipient }));
+  t.mock.method(Friend, "findOne", () => null);
+  t.mock.method(FriendRequest, "findById", () => pendingRequest);
+  t.mock.method(FriendRequest, "findOne", () => pendingRequest);
+  t.mock.method(FriendRequest, "findOneAndDelete", () => {
+    pendingRequest = null;
+    return request;
+  });
+  t.mock.method(Friend, "create", async () => {
+    creatingFriend.resolve();
+    await resumeAccept.promise;
     throw failure;
+  });
+  const createRequest = t.mock.method(FriendRequest, "create", (data) => {
+    pendingRequest = { ...data, _id: notificationId };
+    sendContended.resolve();
+    return pendingRequest;
   });
   const restore = t.mock.method(
     FriendRequest.collection,
     "insertOne",
-    () => {},
+    (data) => {
+      if (pendingRequest)
+        throw Object.assign(new Error("Duplicate request"), { code: 11000 });
+      pendingRequest = data;
+    },
   );
   const cleanup = t.mock.method(ActivityLog, "deleteMany", () => {});
   const log = t.mock.method(globalThis.console, "error", () => {});
-  const res = {
-    status(code) {
-      assert.equal(code, 500);
-      return this;
-    },
-    json(body) {
-      return body;
-    },
+  const invoke = async (controller, req) => {
+    const res = {
+      status(code) {
+        this.code = code;
+        return this;
+      },
+      json(body) {
+        return { code: this.code, body };
+      },
+    };
+    return controller(req, res);
   };
 
-  const body = await acceptFriendRequest(
-    { params: { requestId }, user: { _id: recipient } },
-    res,
-  );
+  const accept = invoke(acceptFriendRequest, {
+    params: { requestId },
+    user: { _id: recipient },
+  });
+  await creatingFriend.promise;
+  const send = invoke(sendFriendRequest, {
+    body: { toUserId: recipient, message: "Replacement" },
+    user: { _id: sender },
+  });
+  await sendContended.promise;
+  resumeAccept.resolve();
 
-  assert.deepEqual(body, { message: "Internal server error" });
+  assert.deepEqual(await accept, {
+    code: 500,
+    body: { message: "Internal server error" },
+  });
+  assert.deepEqual(await send, {
+    code: 400,
+    body: { message: "A friend request already exists between you two" },
+  });
+  assert.equal(createRequest.mock.callCount(), 0);
   assert.equal(restore.mock.callCount(), 1);
-  assert.deepEqual(restore.mock.calls[0].arguments, [request]);
+  assert.deepEqual(pendingRequest, request);
+  assert.equal(lockedPairs.size, 0);
   assert.equal(cleanup.mock.callCount(), 0);
   assert.deepEqual(log.mock.calls[0].arguments, [failure]);
 });
