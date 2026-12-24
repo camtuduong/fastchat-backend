@@ -15,6 +15,8 @@ import mongoose from "mongoose";
 
 import ActivityLog from "#models/ActivityLog.js";
 import Conversation from "#models/Conversation.js";
+import Friend from "#models/Friend.js";
+import FriendRequest from "#models/FriendRequest.js";
 import Message from "#models/Message.js";
 import Notification from "#models/Notification.js";
 import User from "#models/User.js";
@@ -105,16 +107,20 @@ test("API integration with MongoDB", { timeout: 60000 }, async (t) => {
   await mongoose.connect(uri, { serverSelectionTimeoutMS: 5000 });
   await Promise.all([User.init(), Notification.init()]);
 
-  async function request(method, path, status, token, body) {
+  async function fetchApi(method, path, token, body) {
     const headers = {};
     if (token) headers.Authorization = `Bearer ${token}`;
     if (body !== undefined) headers["Content-Type"] = "application/json";
-    const response = await fetch(base + path, {
+    return fetch(base + path, {
       method,
       headers,
       body: JSON.stringify(body),
       signal: AbortSignal.timeout(5000),
     });
+  }
+
+  async function request(method, path, status, token, body) {
+    const response = await fetchApi(method, path, token, body);
     const content = await response.text();
     assert.equal(response.status, status, `${method} ${path}: ${content}`);
     return content ? JSON.parse(content) : undefined;
@@ -243,4 +249,49 @@ test("API integration with MongoDB", { timeout: 60000 }, async (t) => {
       1,
     );
   });
+
+  await t.test(
+    "only accept or cancel can remove a friend request",
+    async () => {
+      const pair = { fromUserId: a.id, toUserId: b.id };
+      const friendship = {
+        $or: [
+          { userA: a.id, userB: b.id },
+          { userA: b.id, userB: a.id },
+        ],
+      };
+
+      for (let round = 1; round <= 40; round++) {
+        const pending = await FriendRequest.create(pair);
+        const [acceptStatus, cancelStatus] = await Promise.all([
+          fetchApi("POST", `/friends/${pending.id}/accept`, b.token),
+          fetchApi("DELETE", `/friends/requests/${pending.id}`, a.token),
+        ]).then((responses) =>
+          Promise.all(
+            responses.map(async (response) => {
+              await response.text();
+              return response.status;
+            }),
+          ),
+        );
+
+        assert.deepEqual(
+          [acceptStatus, cancelStatus].sort(),
+          [200, 404],
+          `round ${round}: accept=${acceptStatus}, cancel=${cancelStatus}`,
+        );
+        assert.equal(
+          await Friend.countDocuments(friendship),
+          acceptStatus === 200 ? 1 : 0,
+          `round ${round}`,
+        );
+        assert.equal(
+          await FriendRequest.countDocuments(pair),
+          0,
+          `round ${round}`,
+        );
+        await Friend.deleteMany(friendship);
+      }
+    },
+  );
 });

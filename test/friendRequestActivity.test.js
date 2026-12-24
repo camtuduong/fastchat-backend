@@ -56,6 +56,11 @@ for (const [action, actor, markRead, cancelDuringSend, failSync] of [
     });
     t.mock.method(FriendRequest, "findById", () => pendingRequest);
     t.mock.method(FriendRequest, "exists", () => pendingRequest);
+    t.mock.method(FriendRequest, "findOneAndDelete", (filter) => {
+      assert.deepEqual(filter, { _id: requestId, toUserId: recipient });
+      pendingRequest = null;
+      return request;
+    });
     t.mock.method(FriendRequest, "findByIdAndDelete", () => request);
     t.mock.method(FriendRequest, "deleteOne", () => {
       pendingRequest = null;
@@ -190,3 +195,48 @@ for (const [action, actor, markRead, cancelDuringSend, failSync] of [
     });
   });
 }
+
+test("accept restores the deleted request when creating the friendship fails", async (t) => {
+  const request = {
+    _id: requestId,
+    fromUserId: sender,
+    toUserId: recipient,
+    message: "Hello",
+    createdAt: new Date(0),
+    updatedAt: new Date(1),
+    __v: 0,
+  };
+  const failure = new Error("Friend creation failed");
+  t.mock.method(FriendRequest, "findById", () => request);
+  t.mock.method(FriendRequest, "findOneAndDelete", () => request);
+  t.mock.method(Friend, "create", () => {
+    throw failure;
+  });
+  const restore = t.mock.method(
+    FriendRequest.collection,
+    "insertOne",
+    () => {},
+  );
+  const cleanup = t.mock.method(ActivityLog, "deleteMany", () => {});
+  const log = t.mock.method(globalThis.console, "error", () => {});
+  const res = {
+    status(code) {
+      assert.equal(code, 500);
+      return this;
+    },
+    json(body) {
+      return body;
+    },
+  };
+
+  const body = await acceptFriendRequest(
+    { params: { requestId }, user: { _id: recipient } },
+    res,
+  );
+
+  assert.deepEqual(body, { message: "Internal server error" });
+  assert.equal(restore.mock.callCount(), 1);
+  assert.deepEqual(restore.mock.calls[0].arguments, [request]);
+  assert.equal(cleanup.mock.callCount(), 0);
+  assert.deepEqual(log.mock.calls[0].arguments, [failure]);
+});
