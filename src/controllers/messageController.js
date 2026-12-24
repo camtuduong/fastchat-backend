@@ -2,10 +2,7 @@ import ActivityLog from "#models/ActivityLog.js";
 import Conversation from "#models/Conversation.js";
 import Message from "#models/Message.js";
 import Notification from "#models/Notification.js";
-import {
-  emitNotification,
-  updateNotificationAfterAddActivity,
-} from "#utils/activityHelper.js";
+import { emitNotification, syncUnreadCount } from "#utils/activityHelper.js";
 import { buildMessagePipeline } from "#utils/buildMessagePipeline.js";
 import {
   contentForAttachments,
@@ -164,11 +161,13 @@ export const sendMessage = async (req, res) => {
           idToLink: message._id,
         });
 
-        updateNotificationAfterAddActivity(notification);
-
-        await notification.save();
-
-        emitNotification(io, notification.ownerId, message, notification);
+        const updatedNotification = await syncUnreadCount(mentionUserId);
+        emitNotification(
+          io,
+          updatedNotification.ownerId,
+          message,
+          updatedNotification,
+        );
       }
     }
 

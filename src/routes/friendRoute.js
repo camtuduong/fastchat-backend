@@ -2,6 +2,7 @@ import express from "express";
 
 import {
   acceptFriendRequest,
+  cancelFriendRequest,
   declineFriendRequest,
   getAllFriends,
   getFriendRequests,
@@ -21,5 +22,6 @@ router.get("/my-friends", getAllFriends);
 router.get("/suggest", listSuggestedUsers);
 
 router.get("/requests", getFriendRequests);
+router.delete("/requests/:requestId", cancelFriendRequest);
 
 export default router;

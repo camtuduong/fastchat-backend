@@ -11,6 +11,251 @@
     }
   ],
   "paths": {
+    "/api/activities/read-all": {
+      "patch": {
+        "summary": "Mark all activities as read",
+        "tags": ["Activity"],
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Activity state updated",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": ["message", "unReadCount"],
+                  "properties": {
+                    "message": {
+                      "type": "string"
+                    },
+                    "unReadCount": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "enum": [0]
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Authentication required"
+          },
+          "500": {
+            "description": "Server error"
+          }
+        }
+      }
+    },
+    "/api/activities/{activityId}/read": {
+      "patch": {
+        "summary": "Mark an activity as read",
+        "tags": ["Activity"],
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "activityId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[0-9a-fA-F]{24}$"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Activity state updated",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": ["message", "unReadCount"],
+                  "properties": {
+                    "message": {
+                      "type": "string"
+                    },
+                    "unReadCount": {
+                      "type": "integer",
+                      "minimum": 0
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid activity ID"
+          },
+          "404": {
+            "description": "Activity not found"
+          },
+          "401": {
+            "description": "Authentication required"
+          },
+          "500": {
+            "description": "Server error"
+          }
+        }
+      }
+    },
+    "/api/activities/{id}": {
+      "get": {
+        "summary": "List activities for a notification",
+        "tags": [
+          "Activity"
+        ],
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "Notification ID",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Activities owned by the authenticated user",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "idToLink": {
+                        "type": "string"
+                      },
+                      "requestId": {
+                        "type": "string",
+                        "description": "Present for received_friend_request activities and equal to idToLink."
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid notification ID"
+          },
+          "401": {
+            "description": "Unauthorized"
+          }
+        }
+      },
+      "delete": {
+        "summary": "Delete an activity",
+        "tags": ["Activity"],
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "description": "Activity ID",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[0-9a-fA-F]{24}$"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Activity state updated",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": ["message", "unReadCount"],
+                  "properties": {
+                    "message": {
+                      "type": "string"
+                    },
+                    "unReadCount": {
+                      "type": "integer",
+                      "minimum": 0
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid activity ID"
+          },
+          "404": {
+            "description": "Activity not found"
+          },
+          "401": {
+            "description": "Authentication required"
+          },
+          "500": {
+            "description": "Server error"
+          }
+        }
+      }
+    },
+    "/api/activities": {
+      "delete": {
+        "summary": "Delete all activities",
+        "tags": ["Activity"],
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Activity state updated",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": ["message", "unReadCount"],
+                  "properties": {
+                    "message": {
+                      "type": "string"
+                    },
+                    "unReadCount": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "enum": [0]
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Authentication required"
+          },
+          "500": {
+            "description": "Server error"
+          }
+        }
+      }
+    },
     "/auth/signin": {
       "post": {
         "summary": "Log in",
@@ -102,6 +347,7 @@
     "/friends/add": {
       "post": {
         "summary": "Send Friend RQ",
+        "description": "Creates a received_friend_request activity for the recipient. The activity-logs event to user:<recipientId> contains the activity (including requestId) and the updated unReadCount. Notification errors are logged independently of the friend request response.",
         "responses": {},
         "tags": ["Friend"],
         "requestBody": {
@@ -130,6 +376,7 @@
     "/friends/{requestId}/accept": {
       "post": {
         "summary": "Accept RQ",
+        "description": "Removes the matching activity from the recipient’s log and emits activity-logs to user:<recipientId> with activity set to null and the updated unReadCount. Notification errors are logged independently of the friend request response.",
         "responses": {},
         "tags": ["Friend"],
         "security": [
@@ -167,6 +414,7 @@
     "/friends/{requestId}/decline": {
       "post": {
         "summary": "Decline RQ",
+        "description": "Removes the matching activity from the recipient’s log and emits activity-logs to user:<recipientId> with activity set to null and the updated unReadCount. Notification errors are logged independently of the friend request response.",
         "responses": {},
         "tags": ["Friend"]
       },
@@ -188,6 +436,181 @@
         "tags": ["Friend"]
       }
     },
+    "/friends/requests/{requestId}": {
+      "delete": {
+        "summary": "Cancel a sent friend request",
+        "description": "Removes the matching activity from the recipient’s log and emits activity-logs to user:<recipientId> with activity set to null and the updated unReadCount. Notification errors are logged independently of the friend request response.",
+        "tags": [
+          "Friend"
+        ],
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "requestId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-fA-F0-9]{24}$"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Friend request canceled",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "message": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "message"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid friend request ID",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "message": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "message"
+                  ]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Only the sender can cancel the request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "message": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "message"
+                  ]
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Friend request not found or already processed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "message": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "message"
+                  ]
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/friends/suggest": {
+      "get": {
+        "summary": "List suggested users",
+        "tags": [
+          "Friend"
+        ],
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "search",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Suggested users and friendship statuses",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "users": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "_id": {
+                            "type": "string"
+                          },
+                          "displayName": {
+                            "type": "string"
+                          },
+                          "avatarUrl": {
+                            "type": "string"
+                          },
+                          "email": {
+                            "type": "string"
+                          },
+                          "friendship_status": {
+                            "type": "string",
+                            "enum": [
+                              "sent",
+                              "received",
+                              "none",
+                              "friend"
+                            ]
+                          },
+                          "requestId": {
+                            "type": "string",
+                            "description": "FriendRequest ID. Present only when friendship_status is sent or received."
+                          }
+                        },
+                        "required": [
+                          "_id",
+                          "friendship_status"
+                        ]
+                      }
+                    }
+                  },
+                  "required": [
+                    "users"
+                  ]
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/messages/direct": {
       "post": {
         "summary": "Send Direct Message",
@@ -200,6 +623,54 @@
         "summary": "Send Group Message",
         "requestBody": {},
         "tags": ["Message"]
+      }
+    },
+    "/conversations/{conversationId}/messages/unpin": {
+      "patch": {
+        "summary": "Unpin Message in Conversation",
+        "tags": ["Conversation"],
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "conversationId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": ["messageId"],
+                "properties": {
+                  "messageId": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Message unpinned"
+          },
+          "400": {
+            "description": "messageId is required"
+          },
+          "404": {
+            "description": "Conversation member or pinned message not found"
+          }
+        }
       }
     }
   },

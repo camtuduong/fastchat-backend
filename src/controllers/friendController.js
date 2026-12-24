@@ -1,8 +1,72 @@
+import mongoose from "mongoose";
+
+import ActivityLog from "#models/ActivityLog.js";
 import Friend from "#models/Friend.js";
 import FriendRequest from "#models/FriendRequest.js";
 import User from "#models/User.js";
+import {
+  emitNotification,
+  getOrCreateNotification,
+  syncUnreadCount,
+} from "#utils/activityHelper.js";
 import { getFriend } from "#utils/friendHelper.js";
 import { escapeRegex } from "#utils/normalizeText.js";
+
+const friendRequestActivityType = "received_friend_request";
+
+const createFriendRequestActivity = async (req, request) => {
+  const { _id, fromUserId, toUserId: ownerId } = request;
+
+  try {
+    const notification = await getOrCreateNotification(ownerId);
+    const requestId = _id.toString();
+    const activity = await ActivityLog.create({
+      notificationId: notification._id,
+      ownerId,
+      type: friendRequestActivityType,
+      sender: { userId: fromUserId },
+      idToLink: requestId,
+    });
+    const updatedNotification = await syncUnreadCount(ownerId).catch(
+      (error) => {
+        console.error(
+          "Failed to sync friend request activity unread count",
+          error,
+        );
+      },
+    );
+    if (!(await FriendRequest.exists({ _id }))) {
+      await removeFriendRequestActivity(req, request);
+      return;
+    }
+    if (!updatedNotification) return;
+
+    emitNotification(
+      req.app.get("io"),
+      ownerId,
+      { ...activity.toObject(), requestId },
+      updatedNotification,
+    );
+  } catch (error) {
+    console.error("Failed to create friend request activity", error);
+  }
+};
+
+const removeFriendRequestActivity = async (req, request) => {
+  const { _id, toUserId: ownerId } = request;
+
+  try {
+    await ActivityLog.deleteMany({
+      ownerId,
+      type: friendRequestActivityType,
+      idToLink: _id.toString(),
+    });
+    const notification = await syncUnreadCount(ownerId);
+    emitNotification(req.app.get("io"), ownerId, null, notification);
+  } catch (error) {
+    console.error("Failed to remove friend request activity", error);
+  }
+};
 
 export const sendFriendRequest = async (req, res) => {
   try {
@@ -57,6 +121,7 @@ export const sendFriendRequest = async (req, res) => {
       toUserId: toUserId,
       message,
     });
+    await createFriendRequestActivity(req, request);
     return res
       .status(201)
       .json({ message: "Friend request sent successfully", request });
@@ -92,6 +157,7 @@ export const acceptFriendRequest = async (req, res) => {
 
     //xóa yêu cầu kết bạn
     await FriendRequest.findByIdAndDelete(requestId);
+    await removeFriendRequestActivity(req, request);
 
     //lấy thông tin người gửi để trả về
     const fromUser = await User.findById(request.fromUserId).select(
@@ -130,7 +196,44 @@ export const declineFriendRequest = async (req, res) => {
     }
     //xóa yêu cầu kết bạn
     await FriendRequest.findByIdAndDelete(requestId);
+    await removeFriendRequestActivity(req, request);
     return res.status(200).json({ message: "Friend request declined" });
+  } catch (error) {
+    console.error(error);
+    return res.status(500).json({ message: "Internal server error" });
+  }
+};
+
+export const cancelFriendRequest = async (req, res) => {
+  try {
+    const { requestId } = req.params;
+    const fromUserId = req.user._id;
+
+    if (!mongoose.isObjectIdOrHexString(requestId)) {
+      return res.status(400).json({ message: "Invalid friend request ID" });
+    }
+
+    const request = await FriendRequest.findById(requestId);
+    if (!request) {
+      return res.status(404).json({ message: "Friend request not found" });
+    }
+
+    if (request.fromUserId.toString() !== fromUserId.toString()) {
+      return res
+        .status(403)
+        .json({ message: "You are not authorized to cancel this request" });
+    }
+
+    const { deletedCount } = await FriendRequest.deleteOne({
+      _id: requestId,
+      fromUserId,
+    });
+    if (!deletedCount) {
+      return res.status(404).json({ message: "Friend request not found" });
+    }
+
+    await removeFriendRequestActivity(req, request);
+    return res.status(200).json({ message: "Friend request canceled" });
   } catch (error) {
     console.error(error);
     return res.status(500).json({ message: "Internal server error" });
@@ -235,40 +338,26 @@ export const listSuggestedUsers = async (req, res) => {
       .select("_id displayName avatarUrl email")
       .lean();
 
-    listSuggestedUsers.map((userSuggest) => {
-      if (
-        listRequest
-          .map(
-            (request) =>
-              request.fromUserId.toString() === userSuggest._id.toString(),
-          )
-          .includes(true)
-      ) {
-        userSuggest.friendship_status = "received";
-      } else if (
-        listRequest
-          .map(
-            (request) =>
-              request.toUserId.toString() === userSuggest._id.toString(),
-          )
-          .includes(true)
-      ) {
-        userSuggest.friendship_status = "sent";
-      } else {
-        userSuggest.friendship_status = "none";
-      }
-
-      return userSuggest;
-    });
-
     const listUser = [
-      ...listSuggestedUsers.map((user) => ({
-        _id: user._id,
-        displayName: user.displayName,
-        avatarUrl: user.avatarUrl,
-        email: user.email,
-        friendship_status: user.friendship_status,
-      })),
+      ...listSuggestedUsers.map((user) => {
+        const userId = user._id.toString();
+        const received = listRequest.find(
+          (request) => request.fromUserId.toString() === userId,
+        );
+        const sent = listRequest.find(
+          (request) => request.toUserId.toString() === userId,
+        );
+        const request = received ?? sent;
+
+        return {
+          _id: user._id,
+          displayName: user.displayName,
+          avatarUrl: user.avatarUrl,
+          email: user.email,
+          friendship_status: received ? "received" : sent ? "sent" : "none",
+          ...(request && { requestId: request._id.toString() }),
+        };
+      }),
       ...friendships.flatMap((friendship) => {
         const otherUser =
           friendship.userA._id.toString() === req.user._id.toString()
