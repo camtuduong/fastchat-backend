@@ -8,17 +8,26 @@ export const getOrCreateNotification = (ownerId) =>
     { upsert: true, returnDocument: "after" },
   );
 
-export const syncUnreadCount = async (ownerId) => {
-  const unReadCount = await ActivityLog.countDocuments({
-    ownerId,
-    isRead: { $ne: true },
-  });
+const MAX_UNREAD_COUNT_ATTEMPTS = 3;
 
-  return Notification.findOneAndUpdate(
-    { ownerId },
-    { $set: { unReadCount } },
-    { upsert: true, returnDocument: "after" },
-  );
+export const syncUnreadCount = async (ownerId) => {
+  const filter = { ownerId, isRead: { $ne: true } };
+  let unReadCount = await ActivityLog.countDocuments(filter);
+
+  for (let attempt = 0; attempt < MAX_UNREAD_COUNT_ATTEMPTS; attempt++) {
+    const notification = await Notification.findOneAndUpdate(
+      { ownerId },
+      { $set: { unReadCount } },
+      { upsert: true, returnDocument: "after" },
+    );
+
+    unReadCount = await ActivityLog.countDocuments(filter);
+    if (unReadCount === notification.unReadCount) {
+      return notification;
+    }
+  }
+
+  throw new Error("Could not synchronize unread notification count");
 };
 
 export const updateNotificationAfterAddActivity = (notification) => {
