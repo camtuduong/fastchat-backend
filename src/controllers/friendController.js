@@ -149,18 +149,36 @@ export const acceptFriendRequest = async (req, res) => {
         .json({ message: "You are not authorized to accept this request" });
     }
 
-    //tạo mối quan hệ bạn bè
-    await Friend.create({
-      userA: request.fromUserId,
-      userB: request.toUserId,
-    });
+    const deletedRequest = await FriendRequest.findOneAndDelete(
+      { _id: requestId, toUserId: userId },
+      { lean: true },
+    );
+    if (!deletedRequest) {
+      return res.status(404).json({ message: "Friend request not found" });
+    }
 
-    //xóa yêu cầu kết bạn
-    await FriendRequest.findByIdAndDelete(requestId);
-    await removeFriendRequestActivity(req, request);
+    try {
+      await Friend.create({
+        userA: deletedRequest.fromUserId,
+        userB: deletedRequest.toUserId,
+      });
+    } catch (error) {
+      try {
+        await FriendRequest.collection.insertOne(deletedRequest);
+      } catch (restoreError) {
+        if (restoreError.code === 11000) {
+          await removeFriendRequestActivity(req, deletedRequest);
+        } else {
+          console.error("Failed to restore friend request", restoreError);
+        }
+      }
+      throw error;
+    }
+
+    await removeFriendRequestActivity(req, deletedRequest);
 
     //lấy thông tin người gửi để trả về
-    const fromUser = await User.findById(request.fromUserId).select(
+    const fromUser = await User.findById(deletedRequest.fromUserId).select(
       "_id displayName avatarUrl",
     );
     return res.status(200).json({
