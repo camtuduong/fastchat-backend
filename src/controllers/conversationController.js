@@ -769,7 +769,7 @@ export const getUsersActivity = async function (req, res) {
 export const unpinnedMessageInConversation = async function (req, res) {
   try {
     const { conversationId } = req.params;
-    const { messageId } = req.params;
+    const { messageId } = req.body ?? {};
     const io = req.app.get("io");
 
     if (!conversationId || !messageId) {
