@@ -20,6 +20,7 @@ export const getAllActivityLogs = async (req, res) => {
       {
         $match: filter,
       },
+      { $sort: { createdAt: -1, _id: -1 } },
       ...senderPipeline,
     ]);
 

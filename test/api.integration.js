@@ -206,15 +206,27 @@ test("API integration with MongoDB", { timeout: 60000 }, async (t) => {
       ownerId: b.id,
     }).orFail();
     const [first, second, third, other] = await ActivityLog.create([
-      ...Array.from({ length: 3 }, () => ({
+      ...Array.from({ length: 3 }, (_, index) => ({
         ownerId: a.id,
         notificationId: notificationA._id,
         type: "system",
+        createdAt: new Date(`2026-01-0${index + 1}T00:00:00.000Z`),
       })),
       { ownerId: b.id, notificationId: notificationB._id, type: "system" },
     ]);
     await notificationA.updateOne({ unReadCount: 3 });
     await notificationB.updateOne({ unReadCount: 1 });
+
+    const ordered = await request(
+      "GET",
+      `/activities/${notificationA.id}`,
+      200,
+      a.token,
+    );
+    assert.deepEqual(
+      ordered.map((activity) => activity._id),
+      [third.id, second.id, first.id],
+    );
 
     const firstPath = `/activities/${first.id}`;
     await request("PATCH", `${firstPath}/read`, 401);
